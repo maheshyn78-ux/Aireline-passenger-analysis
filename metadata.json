@@ -1,0 +1,8 @@
+{
+  "name": "Airline Passenger Behaviour Analytics",
+  "description": "End-to-end Airline Passenger Behaviour Analytics platform powered by MongoDB aggregation pipelines, Apache Hive partitioned data warehousing, machine learning satisfaction prediction, and K-Means behavioural segmentation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

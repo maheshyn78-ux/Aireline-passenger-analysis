@@ -1,0 +1,629 @@
+Airline Passenger Behaviour Analytics 
+2026-27 
+INTRODUCTION 
+Airlines operate in one of the most competitive and margin-sensitive industries in the 
+world. A single flight generates a large amount of data - the booking channel, the fare paid, the 
+class of travel, the route, the departure delay and, increasingly, the passenger's own ratings of 
+the journey - yet much of this data sits in separate systems and is used only for after-the-event 
+reporting. At the same time, passengers can compare fares and service quality in seconds, so 
+an airline that cannot explain why some travellers leave satisfied and others do not will steadily 
+lose them to competitors. 
+Most student-level exercises on this topic stop at a single CSV file and a classifier 
+trained on a public airline satisfaction dataset. That is a useful starting point, but it skips what 
+matters in a real analytics setting: where the passenger data lives, how it is queried at scale, and 
+how model output is turned into something a customer-experience team can act on. This project 
+was built to close that gap. 
+The Airline Passenger Behaviour Analytics project combines three pieces into one 
+working system: a MongoDB database that stores every passenger journey as a document, a 
+machine-learning layer that predicts whether a passenger will be satisfied and groups 
+passengers into behavioural segments using K-Means clustering, and a Flask web dashboard 
+that turns both the raw data and the model output into KPIs, charts and a filterable passenger 
+table. Because real airline passenger data cannot be shared for an academic project (for privacy 
+and commercial reasons), the project includes its own synthetic data generator, modelled on 
+the structure of commonly used airline satisfaction surveys, which produces 25,000 passenger 
+journeys across 12 Indian domestic and international routes. 
+By the end of the pipeline, a passenger is not just a row in a table - each journey carries 
+a predicted probability of dissatisfaction, a behavioural segment, and a short, human-readable 
+list of reasons (poor online boarding, long departure delay, weak Wi-Fi, long-haul in Economy) 
+drawn from an independent set of rule checks. That combination of a predictive model and 
+explainable rules is the central idea this project set out to demonstrate. 
+1 | DEPARTMENT OF CS&E, GMIT 
+Airline Passenger Behaviour Analytics 
+2026-27 
+LITERATURE SURVEY 
+Passenger behaviour analytics sits at the intersection of service-quality research, 
+machine-learning methods for classification and clustering, and the tooling used to store and 
+query large volumes of operational records. The following works were reviewed as background 
+for this project; as with any literature survey, the publication details should be verified against 
+the original source before final submission. 
+1. Random Forests - Breiman (2001) 
+This paper introduces the Random Forest algorithm, an ensemble of decision trees 
+trained on bootstrap samples with random feature selection at each split. It handles mixed 
+numeric and categorical inputs, resists overfitting and reports feature importance, which is why 
+it is used in this project to rank the factors that drive passenger satisfaction. 
+2. Some Methods for Classification and Analysis of Multivariate Observations - 
+MacQueen (1967) 
+This work gave the K-Means method its name and describes partitioning observations 
+into a fixed number of clusters around their means. It is the basis of the passenger segmentation 
+in this project, where journeys are grouped by fare, distance, class, age, delay and overall 
+service rating. 
+3. Silhouettes: A Graphical Aid to the Interpretation and Validation of Cluster Analysis - Rousseeuw (1987) 
+This paper defines the silhouette coefficient, a measure of how well each observation 
+fits its own cluster compared with the nearest other cluster. It is used here to evaluate the quality 
+of the K-Means segments for different numbers of clusters. 
+4. SERVQUAL: A Multiple-Item Scale for Measuring Consumer Perceptions of Service 
+Quality - Parasuraman, Zeithaml & Berry (1988) 
+SERVQUAL established that service quality is judged along several dimensions, such 
+as reliability, responsiveness and tangibles, rather than as a single score. This supports the 
+project's decision to record ten separate service ratings (seat comfort, online boarding, in-flight 
+entertainment and so on) instead of one overall rating. 
+2 | DEPARTMENT OF CS&E, GMIT 
+Airline Passenger Behaviour Analytics 
+2026-27 
+5. A Cognitive Model of the Antecedents and Consequences of Satisfaction Decisions - 
+Oliver (1980) 
+This paper proposes the expectancy-disconfirmation model, in which satisfaction 
+depends on whether the experience meets prior expectations. It helps explain why the same 
+delay or seat can satisfy a Business-class passenger and disappoint an Economy passenger, and 
+motivates comparing satisfaction across classes and travel purposes. 
+6. Scikit-learn: Machine Learning in Python - Pedregosa, Varoquaux, Gramfort, et al. 
+(2011) 
+and 
+The scikit-learn paper presents a consistent Python library for preprocessing, model 
+training 
+evaluation. 
+Its 
+LogisticRegression, 
+DecisionTreeClassifier, 
+RandomForestClassifier, GradientBoostingClassifier, KMeans and silhouette utilities are used 
+directly in this project's training pipeline. 
+7. MongoDB in Action - Banker (2011) 
+This book explains MongoDB's document data model, indexing strategy and 
+aggregation framework in depth. It is the basis for this project's schema design (one document 
+per passenger journey) and for every analytics query in the dashboard, which is written as a 
+MongoDB aggregation pipeline rather than computed by hand in Python. 
+3 | DEPARTMENT OF CS&E, GMIT 
+Airline Passenger Behaviour Analytics 
+2026-27 
+PROBLEM STATEMENT 
+'Airlines collect large volumes of booking, flight and feedback data, but it is rarely 
+turned into a clear picture of who their passengers are, which service factors drive satisfaction, 
+and which passengers are at risk of leaving unhappy. There is a need for a system that stores 
+passenger journeys efficiently, analyses behaviour across classes, routes, ages and delays, 
+predicts dissatisfaction from the data, groups passengers into meaningful segments, and 
+presents every insight in a form that a customer-experience team can act on quickly.' 
+Survey-based reporting alone is slow and describes only the passengers who answered. 
+Simple averages hide the fact that the same service failure affects different groups differently: 
+a one-hour delay may be tolerated by a Business-class commuter but not by a leisure traveller 
+on a low fare. Predictive models without explanation are also hard to trust - a score of 0.93 
+means little to an operations manager unless it comes with the reasons behind it. There is 
+therefore a need for a system that combines scalable storage, server-side analytics, a predictive 
+model and plain-language reasons in one place. 
+4 | DEPARTMENT OF CS&E, GMIT 
+Airline Passenger Behaviour Analytics 
+2026-27 
+OBJECTIVES 
+1. To design and populate a MongoDB collection capable of holding a large volume of 
+passenger journey documents, indexed for fast filtering by passenger, date, travel class, 
+route and satisfaction. 
+2. To analyse passenger behaviour - satisfaction by class, age group, delay band, route, 
+booking channel, travel purpose and loyalty - directly through MongoDB aggregation 
+pipelines. 
+3. To train and compare supervised classifiers (Logistic Regression, Decision Tree, 
+Random Forest and Gradient Boosting) that predict whether a passenger is satisfied, 
+using accuracy, precision, recall, F1-score and ROC-AUC. 
+4. To segment passengers with K-Means clustering, validate the segments with the 
+silhouette score, and store the segment profile for every passenger in MongoDB. 
+5. To present live KPIs, trend charts, route and segment tables, model results and a live
+scored list of at-risk passengers, with reasons, through an interactive Flask web 
+dashboard. 
+5 | DEPARTMENT OF CS&E, GMIT 
+Airline Passenger Behaviour Analytics 
+2026-27 
+METHODOLOGY 
+Fig. 1 - End-to-end workflow of the Airline Passenger Behaviour Analytics pipeline 
+The project follows a five-stage pipeline, moving from raw data to a decision a human 
+can act on: 
+1. Data Generation: a Python generator (generate_data.py) simulates 25,000 passenger 
+journeys over 12 months and 12 routes. Each record holds demographics, travel class, 
+travel purpose, loyalty status, route, flight distance, departure and arrival delay, fare, 
+booking channel, ten service ratings from 1 to 5 and a satisfied/dissatisfied outcome. 
+Satisfaction is generated from the ratings, class, travel purpose, loyalty and delay plus 
+random noise, so the data contains realistic but not perfectly predictable relationships. 
+2. MongoDB Storage: every journey is stored as one document in the passengers 
+collection, indexed on passenger_id, travel_date, travel_class, satisfaction and route, so 
+that both the training pipeline and the live dashboard can query the full history quickly. 
+3. Feature Engineering: each document is converted into an 18-value feature vector (age, 
+distance, delays, gender, loyalty, travel purpose, ordinal class and the ten service 
+ratings). A second, seven-value behavioural vector (age, distance, fare, delay, overall 
+rating, class and travel purpose) is used for clustering. 
+4. Model Training and Segmentation: four classifiers are trained on an 80/20 stratified 
+split and compared on the held-out test set; the best model by ROC-AUC is saved with 
+6 | DEPARTMENT OF CS&E, GMIT 
+Airline Passenger Behaviour Analytics 
+2026-27 
+joblib. K-Means with four clusters then groups all passengers, and the segment name is 
+written back to every passenger document in MongoDB. 
+5. Dashboard and Reporting: a Flask application exposes the analytics as a REST API, 
+with every chart and table backed by a MongoDB aggregation pipeline computed on 
+the server side, and renders them as a live, filterable web dashboard. 
+7 | DEPARTMENT OF CS&E, GMIT 
+Airline Passenger Behaviour Analytics 
+2026-27 
+IMPLEMENTATION 
+The implementation is organised into four layers that mirror the methodology above: a 
+frontend dashboard, a Flask backend, a MongoDB database layer, and the machine-learning 
+layer that predicts satisfaction and segments passengers. Together they turn raw synthetic 
+passenger data into an explainable, browsable analytics dashboard. 
+1. Frontend Implementation 
+The dashboard frontend is built with plain HTML, CSS and JavaScript, using a dark, 
+card-based layout. Charts are drawn on the HTML canvas with a small custom JavaScript 
+helper, so the page needs no external libraries. Its key sections are: 
+a) KPI Row: six cards summarising total passengers, satisfied passengers, satisfaction 
+rate, average departure delay, total revenue and average service rating, refreshed from 
+a single /api/summary call. 
+b) Trend and Breakdown Charts: monthly passengers with satisfaction rate, satisfaction 
+by travel class, by age group and by departure-delay band, plus a grouped chart 
+comparing average service ratings of satisfied and dissatisfied passengers, and 
+satisfaction by booking channel, travel purpose and loyalty. 
+c) Routes and Segments Tables: a ranking of the lowest-satisfaction routes and a table 
+of the four K-Means passenger segments with their size, average age, fare, rating and 
+satisfaction rate. 
+d) Model Results: a model comparison table and a feature-importance chart, loaded from 
+the saved training metrics. 
+e) At-Risk Passengers: a live table of recent passengers the trained model considers most 
+likely to be dissatisfied, each row showing the model score alongside independent rule
+based reasons. 
+f) Browse Passengers: a paginated, filterable table of the full passenger history, filterable 
+by satisfaction and travel class. 
+2. Backend Implementation 
+The backend is built with Python and Flask, and handles all server-side logic: 
+8 | DEPARTMENT OF CS&E, GMIT 
+Airline Passenger Behaviour Analytics 
+2026-27 
+a) Receiving Requests: Flask routes under /api/ receive requests from the dashboard's 
+JavaScript, validate query parameters (page, filters, limits) and pass them to the 
+database or scoring logic. 
+b) Aggregation-Driven Analytics: every analytics endpoint (summary, trend, by-class, 
+age-groups, delays, distance, ratings, routes, segments) is answered by a MongoDB 
+aggregation pipeline using $group, $bucket, $sort and $limit, so the heavy computation 
+happens inside the database rather than in Python. 
+c) Live Model Scoring: the at-risk endpoint loads the trained model once at start-up, 
+builds features for the 1,500 most recent journeys, and returns the highest 
+dissatisfaction probabilities together with their rule-based reasons. 
+d) Sending Structured Data to the Frontend: every endpoint returns JSON, which the 
+frontend's JavaScript uses to redraw charts, tables and KPI cards without a full page 
+reload. 
+3. Database Implementation 
+MongoDB is the project's only data store, used in two collections: 
+a) passengers: one document per passenger journey (passenger ID, demographics, class, 
+travel purpose, loyalty, route, distance, delays, fare, booking channel, travel date and 
+month, ten service ratings, average rating, satisfaction label and, after training, the 
+passenger's segment), indexed for fast filtering and per-route lookups. 
+b) segment_profiles: one document per K-Means segment, holding its size, average age, 
+average fare, average rating, average delay, business-travel share and satisfaction rate - 
+rebuilt each time the model is retrained. 
+4. Machine Learning Implementation 
+Feature engineering is kept in a shared module (features.py) so that the training script 
+and the live-scoring code in the Flask app can never drift apart. Four scikit-learn pipelines, 
+each a StandardScaler followed by a classifier, are trained on 20,000 passengers and tested on 
+5,000. The best model by ROC-AUC is saved to disk with joblib so the Flask app can load it 
+once and reuse it for every request. For segmentation, seven behavioural features are 
+standardised and clustered with K-Means; silhouette scores are computed for two to six clusters 
+on a 5,000-passenger sample, and four clusters are used because they give distinct, easily 
+interpretable business segments. 
+9 | DEPARTMENT OF CS&E, GMIT 
+Airline Passenger Behaviour Analytics 
+2026-27 
+5. Integration of All Modules 
+Once the generator, the database loader, the feature/model layer and the Flask 
+dashboard were each working independently, they were connected end to end. The dashboard's 
+JavaScript calls the Flask API over fetch/JSON; the Flask API answers every analytics question 
+with a MongoDB aggregation pipeline and every risk question with the trained model; and the 
+model itself is trained on features built from the same MongoDB data it will later be asked to 
+score. Error handling covers the cases that matter most in practice: an untrained model (the 
+API reports it clearly instead of crashing), an unreachable MongoDB instance, and malformed 
+page parameters from the browse table. 
+6. Final System Workflow 
+1. Synthetic passenger journeys (or, with minor changes, a real booking and feedback 
+feed) are generated and loaded into MongoDB. 
+2. Features are engineered for every passenger and four classifiers are trained and 
+compared. 
+3. The best model is saved, K-Means segments are computed, and the segment of every 
+passenger is written back to MongoDB. 
+4. The Flask dashboard is started. 
+5. A user opens the dashboard; every KPI, chart and table is populated by a MongoDB 
+aggregation query or a live model score. 
+10 | DEPARTMENT OF CS&E, GMIT 
+Airline Passenger Behaviour Analytics 
+2026-27 
+RESULTS AND OUTPUT 
+This section summarises the output produced by running generate_data.py, 
+train_model.py and the dashboard. The dataset is synthetic, so the figures describe how the 
+system behaves on generated data and should not be read as statements about any real airline. 
+1. Dataset Summary 
+Table 1 - Key figures of the generated dataset 
+Measure 
+Value 
+Passenger journeys 
+Routes / months covered 
+25,000 
+Satisfied passengers 
+12 / 12 (Dec 2025 - Nov 2026) 
+Dissatisfied passengers 
+13,597 (54.4%) 
+Average age 
+11,403 (45.6%) 
+Average flight distance 
+39.5 years 
+Average departure delay 
+1,882 km 
+Average service rating 
+15.5 minutes 
+Total fare revenue 
+3.42 / 5 
+₹34,68,03,581 
+2. Behaviour Analysis from MongoDB Aggregations 
+Table 2 - Satisfaction rate by passenger group 
+Group 
+Passengers 
+Business class 
+Satisfied (%) 
+7,528 
+Eco Plus class 
+94.5 
+4,505 
+Economy class 
+66.8 
+12,967 
+Business travel 
+26.8 - 
+Personal travel 
+77.4 - 
+Loyal customers 
+34.6 - 
+Disloyal customers 
+61.0 - 
+Corporate Desk bookings 
+30.6 - 
+On-time departures 
+72.3 
+13,946 
+Delayed 120+ minutes 
+57.2 
+361 
+32.1 
+11 | DEPARTMENT OF CS&E, GMIT 
+Airline Passenger Behaviour Analytics 
+2026-27 
+Travel class is by far the strongest separator: 94.5% of Business-class passengers are 
+satisfied against 26.8% in Economy. Business travellers and loyal customers are also clearly 
+more satisfied than leisure and non-loyal passengers. Satisfaction falls steadily as delays 
+lengthen, from 57.2% for on-time departures to 32.1% for delays of two hours or more. Age 
+has a smaller effect, rising gently from 52.1% for passengers under 25 to 60.1% for those aged 
+65 and over. Among service factors, online boarding shows the widest gap between satisfied 
+passengers (average 3.84) and dissatisfied passengers (2.94), followed by in-flight 
+entertainment (3.84 against 3.02) and seat comfort (3.72 against 2.98). Route-level differences 
+are small in this dataset: the lowest-ranked route, HYD-BLR, has 49.8% satisfaction. 
+3. Model Comparison 
+Table 3 - Performance of the four classifiers on the 5,000-passenger test set 
+Model 
+Accuracy 
+Precision 
+Recall 
+Logistic Regression 
+F1-score 
+ROC-AUC 
+0.883 
+0.896 
+0.889 
+Decision Tree 
+0.892 
+0.837 
+0.842 
+0.862 
+0.955 
+Random Forest 
+0.852 
+0.870 
+0.889 
+0.870 
+0.911 
+Gradient Boosting 
+0.880 
+0.878 
+0.946 
+0.890 
+0.885 
+0.887 
+0.952 
+Logistic Regression achieved the highest ROC-AUC (0.955) and was saved as the 
+deployed model, with Gradient Boosting (0.952) and Random Forest (0.946) close behind and 
+the single Decision Tree clearly weaker (0.911). The gap between the first three models is 
+small. This is expected on synthetic data in which satisfaction is built largely from additive 
+effects of the ratings and passenger attributes, which suits a linear model; on real survey data 
+with stronger interactions, ensemble models may do better, so all four are kept in the 
+comparison. For the best model, the confusion matrix on the test set is shown below. 
+Table 4 - Confusion matrix of the best model (Logistic Regression) 
+Predicted dissatisfied 
+Actually dissatisfied 
+Predicted satisfied 
+2,000 (true negatives) 
+Actually satisfied 
+281 (false positives) 
+302 (false negatives) 
+2,417 (true positives) 
+The Random Forest feature-importance ranking places travel class first (0.233), 
+followed by travel purpose (0.101), online boarding rating (0.101), in-flight entertainment 
+rating (0.079), flight distance (0.054), loyalty (0.050) and seat comfort rating (0.049). 
+12 | DEPARTMENT OF CS&E, GMIT 
+Airline Passenger Behaviour Analytics 
+2026-27 
+4. Passenger Segments 
+The silhouette score was 0.306 for two clusters, 0.296 for three, 0.250 for four, 0.262 
+for five and 0.226 for six. Two clusters score highest, but a two-way split is too coarse to be 
+useful for targeting, so four clusters were chosen for their business interpretability, accepting a 
+lower silhouette score. The four segments are described below. 
+Table 5 - K-Means passenger segments (k = 4) 
+Segment 
+Size 
+Avg fare (₹) 
+Avg rating 
+Long-Haul Premium Travellers 
+Satisfied 
+1,456 
+42,202 
+Budget Leisure Travellers 
+3.54 
+11,401 
+7,877 
+75.0% 
+Business-Class Frequent Flyers 
+3.17 
+7,252 
+21,405 
+26.5% 
+Economy Business Commuters 
+3.94 
+4,891 
+94.8% 
+8,245 
+3.21 
+53.3% 
+Budget Leisure Travellers form the largest segment (11,401 passengers) and the least 
+satisfied (26.5%), making them the clearest target for service improvement, while Business
+Class Frequent Flyers are the most satisfied (94.8%). Economy Business Commuters travel on 
+business but in Economy or Eco Plus, and sit in the middle at 53.3%. 
+13 | DEPARTMENT OF CS&E, GMIT 
+Airline Passenger Behaviour Analytics 
+2026-27 
+SCOPE OF THE PROJECT 
+The scope of the Airline Passenger Behaviour Analytics project is to design and 
+implement a complete, end-to-end analytics system that stores passenger journey data at scale, 
+explains what drives satisfaction, predicts dissatisfaction and groups passengers into 
+meaningful segments. 
+1. Synthetic Data Generation: Realistic passenger data is generated for 25,000 journeys 
+over 12 months and 12 routes, with ten service ratings, delays, fares and a satisfaction 
+outcome built from realistic drivers plus random noise. 
+2. Data Preparation and Feature Engineering: Journeys are converted into numeric 
+feature vectors covering demographics, class, travel purpose, loyalty, delays and 
+service ratings, using one shared feature module. 
+3. Scalable Storage using MongoDB: All journeys and segment profiles are stored in 
+indexed MongoDB collections, with every dashboard chart answered by an aggregation 
+pipeline rather than client-side computation. 
+4. Behaviour Analytics: Satisfaction is analysed by class, age group, distance, delay 
+band, route, booking channel, travel purpose and loyalty. 
+5. Satisfaction Prediction: Four supervised classifiers are trained and compared using 
+accuracy, precision, recall, F1-score and ROC-AUC, and the best is used for live 
+scoring. 
+6. Passenger Segmentation: K-Means clustering with silhouette validation groups 
+passengers into four behavioural segments stored back in MongoDB. 
+7. Explainable Rule-Based Flags: An independent set of rule checks - poor online 
+boarding, low entertainment or seat rating, weak Wi-Fi, long delay, non-loyal customer, 
+long-haul in Economy - accompanies every at-risk passenger. 
+8. Visualisation and Analytics Dashboard: The dashboard includes KPI cards, six 
+analytical charts, route and segment tables, model results, an at-risk passenger table and 
+a filterable, paginated passenger browser. 
+9. Expandability and Future Enhancements: The system is modular by design - the 
+data source, the model and the dashboard can each be upgraded independently, leaving 
+room for real booking feeds, streaming analytics and more advanced models. 
+14 | DEPARTMENT OF CS&E, GMIT 
+Airline Passenger Behaviour Analytics 
+2026-27 
+FRONTEND TECHNOLOGIES 
+The frontend provides a simple, interactive interface in which an analyst can see live 
+KPIs, read the analytical charts, and drill into individual at-risk passengers. Its goal is to convert 
+MongoDB's aggregation output and the model's scores into clear visual insight. 
+1. HTML (Structure Layer) 
+HTML organises the dashboard's structure: the KPI row, the chart grid, the routes and 
+segments tables, the model results, the at-risk table and the filterable passenger browser with 
+its pagination controls. 
+2. CSS (Styling and Layout) 
+CSS applies a consistent dark theme across the dashboard: colour-coded KPI cards, a 
+responsive grid for the chart cards, and styled, scrollable tables that stay readable on smaller 
+screens. 
+3. JavaScript (Interactivity Layer) 
+JavaScript drives all of the dashboard's dynamic behaviour: it fetches each endpoint's 
+JSON, redraws the KPI cards and charts without a page reload, and wires up the browse
+passengers filters and pagination buttons. 
+4. Canvas Charts (Data Visualisation) 
+A small custom JavaScript helper draws vertical bar, horizontal bar and combined bar
+and-line charts on the HTML canvas, scaled for high-resolution displays, so the dashboard has 
+no external chart-library dependency. 
+5. Responsive Design Principles 
+The interface uses CSS grid and flexbox so the chart cards and KPI row reflow cleanly, 
+and tables scroll horizontally rather than breaking the page layout. 
+6. API Communication (Frontend-Backend Interaction) 
+The frontend communicates with the Flask backend purely through REST calls 
+returning JSON: it sends filter and pagination parameters as query strings and receives ready
+to-render analytics, so the frontend never needs to know anything about MongoDB or the 
+model directly. 
+15 | DEPARTMENT OF CS&E, GMIT 
+Airline Passenger Behaviour Analytics 
+2026-27 
+BACKEND TECHNOLOGIES 
+The backend processes every request, runs the analytics and the prediction model, and 
+sends structured JSON back to the frontend. Its major technologies are Python, Flask, 
+MongoDB, and scikit-learn with joblib. 
+1. Python (Backend Programming Language) 
+Python is the project's only language, chosen for its strong data-science ecosystem. It 
+is used to generate synthetic data, engineer features, train and evaluate models, run MongoDB 
+aggregation queries through PyMongo, and serve JSON responses through Flask. 
+2. Flask (Web Framework) 
+Flask is the lightweight framework used to expose the project's REST API and serve 
+the dashboard page, routing each /api/ endpoint to its aggregation query or scoring function, 
+and running locally at http://127.0.0.1:5000/. 
+3. MongoDB (Operational Database) 
+MongoDB is the project's document database, storing the passengers and 
+segment_profiles collections. It was chosen for its flexible schema (well suited to journey 
+records that may gain new rating fields over time), index support for quick filtering, a powerful 
+aggregation framework ($group, $bucket, $sort) for server-side analytics, and straightforward 
+integration with Python through PyMongo. 
+4. scikit-learn and joblib (Machine Learning) 
+scikit-learn provides the classifiers, the StandardScaler, K-Means and the evaluation 
+utilities (precision, recall, F1, ROC-AUC, silhouette score). joblib persists the trained model to 
+disk so the Flask app can load it once at start-up rather than retraining on every request. 
+5. NumPy and pandas (Numerical Computing) 
+NumPy generates the synthetic data and underlies the feature matrices, while pandas 
+organises passenger documents into tables for feature engineering and model evaluation. 
+16 | DEPARTMENT OF CS&E, GMIT 
+Airline Passenger Behaviour Analytics 
+2026-27 
+ADVANTAGES OF THE PROJECT 
+The proposed system offers several advantages for airlines, customer-experience teams, 
+researchers, developers and passengers, by turning scattered journey data into explained, 
+actionable insight. 
+1. Advantages for Airlines 
+Clear View of Satisfaction Drivers: aggregation-based charts show immediately 
+which classes, delay bands and service factors are associated with satisfied and dissatisfied 
+passengers. 
+Targeted Improvement: passenger segments show which groups, such as Budget 
+Leisure Travellers, have the lowest satisfaction and deserve attention first. 
+2. Advantages for Customer-Experience Analysts 
+Explainable Flags: every at-risk passenger carries plain-language reasons alongside 
+the model score, so an analyst does not have to trust a black-box number. 
+Faster Triage: the at-risk table is already sorted, so the passengers most likely to be 
+dissatisfied surface first. 
+3. Advantages for Data Science and Research 
+Model Comparison in One Place: four classifiers are trained, scored and compared 
+on the same split with the same metrics. 
+Reusable Feature Pipeline: because feature engineering lives in one shared module, 
+the same features can be reused to train a different model without touching the dashboard. 
+4. Advantages for Developers 
+Full-Stack Experience: the project covers database design and indexing, server-side 
+analytics with aggregation pipelines, a trained and persisted model, and a JavaScript-driven 
+dashboard, in one coherent codebase. 
+Clear Separation of Concerns: the database, the model and the dashboard can each 
+be modified independently, which makes the system easier to extend and to debug. 
+5. Advantages to Passengers and Society 
+Better Travel Experience: airlines that understand what frustrates passengers can fix 
+the right problems, such as online boarding and delay handling, first. 
+17 | DEPARTMENT OF CS&E, GMIT 
+Airline Passenger Behaviour Analytics 
+2026-27 
+Efficient Use of Resources: focusing improvement effort on the factors that matter 
+most avoids spending on changes that passengers do not notice. 
+18 | DEPARTMENT OF CS&E, GMIT 
+Airline Passenger Behaviour Analytics 
+2026-27 
+CONCLUSION 
+The Airline Passenger Behaviour Analytics project demonstrates how a document 
+database, machine-learning models and a web dashboard can be combined into one coherent, 
+explainable analytics system. It achieves its central objective: storing passenger journeys in 
+MongoDB, answering behaviour questions through aggregation pipelines, predicting 
+satisfaction, and presenting results an analyst can act on. 
+The generated dataset covered 25,000 passenger journeys across 12 routes and 12 
+months, of which 54.4% were satisfied. The analysis showed that travel class, travel purpose, 
+loyalty and departure delay are strongly associated with satisfaction, and that online boarding, 
+in-flight entertainment and seat comfort show the widest rating gaps between satisfied and 
+dissatisfied passengers. On a held-out test set, Logistic Regression reached 0.883 accuracy and 
+a ROC-AUC of 0.955, with Gradient Boosting (0.952) and Random Forest (0.946) close 
+behind. 
+Each module played a distinct role. MongoDB stored the data and answered every 
+analytical question asked of it, from monthly trends to the lowest-satisfaction routes, through 
+its aggregation framework rather than through client-side computation. The models supplied 
+the prediction, K-Means supplied the segments, and an independent set of rule checks supplied 
+the explanation, so that no at-risk passenger ever arrived at the dashboard as an unexplained 
+number. Flask tied the database and the models together behind a clean REST API, and the 
+dashboard turned all of it into KPIs, charts and a searchable table that update without a page 
+reload. 
+Because the data is synthetic, the results show that the system works as designed rather 
+than describing any real airline. The data source, the feature engineering, the models and the 
+dashboard can each be replaced or upgraded independently - a real booking and feedback feed 
+could replace the generator, and the dashboard would not need to change. 
+19 | DEPARTMENT OF CS&E, GMIT 
+Airline Passenger Behaviour Analytics 
+2026-27 
+FUTURE SCOPE 
+The system works effectively with simulated data and is designed so that each layer can 
+be upgraded independently. There are several directions for extending it further: 
+1. Real Passenger Data Integration 
+The synthetic generator could be replaced with an anonymised airline survey or 
+booking feed, or a public airline satisfaction dataset, with the same feature-engineering and 
+MongoDB schema reused. 
+2. Churn and Loyalty Prediction 
+Repeat-booking history could be added so the system predicts which passengers are 
+likely to stop flying with the airline, not only which are dissatisfied. 
+3. Text Feedback and Sentiment Analysis 
+Free-text comments and social-media posts could be stored in MongoDB and analysed 
+with natural language processing alongside the numeric ratings. 
+4. Real-Time Streaming Analytics 
+A streaming pipeline (for example, using Kafka) could update satisfaction scores as 
+flights land and feedback arrives, enabling same-day service recovery. 
+5. Authentication and Role-Based Access 
+Secure login with separate analyst and administrator roles would let the system 
+distinguish who may view individual passenger records from who may view only aggregated 
+analytics. 
+6. Horizontal Scaling and Cloud Deployment 
+MongoDB sharding by route or region, and a containerised deployment, would let the 
+same architecture scale from one airline's data to a multi-airline deployment. 
+20 | DEPARTMENT OF CS&E, GMIT 
+Airline Passenger Behaviour Analytics 
+2026-27 
+REFERENCES 
+1. Breiman, L. (2001). Random Forests. Machine Learning, 45(1), 5-32. 
+2. MacQueen, J. (1967). Some methods for classification and analysis of multivariate 
+observations. Proceedings of the Fifth Berkeley Symposium on Mathematical 
+Statistics and Probability, Vol. 1, 281-297. 
+3. Rousseeuw, P. J. (1987). Silhouettes: A graphical aid to the interpretation and 
+validation of cluster analysis. Journal of Computational and Applied Mathematics, 20, 
+53-65. 
+4. Parasuraman, A., Zeithaml, V. A., & Berry, L. L. (1988). SERVQUAL: A multiple
+item scale for measuring consumer perceptions of service quality. Journal of 
+Retailing, 64(1), 12-40. 
+5. Oliver, R. L. (1980). A cognitive model of the antecedents and consequences of 
+satisfaction decisions. Journal of Marketing Research, 17(4), 460-469. 
+6. Pedregosa, F., Varoquaux, G., Gramfort, A., et al. (2011). Scikit-learn: Machine 
+Learning in Python. Journal of Machine Learning Research, 12. 
+7. Banker, K. (2011). MongoDB in Action. Manning Publications. 
+8. McKinney, W. (2010). Data Structures for Statistical Computing in Python. 
+Proceedings of the 9th Python in Science Conference (SciPy). 
+9. Harris, C. R., Millman, K. J., van der Walt, S. J., et al. (2020). Array programming 
+with NumPy. Nature, 585. 
+10. Hastie, T., Tibshirani, R., & Friedman, J. (2009). The Elements of Statistical Learning 
+(2nd ed.). Springer. 
+11. Flask Documentation. https://flask.palletsprojects.com/ 
+12. MongoDB Documentation. https://www.mongodb.com/docs/ 
+13. PyMongo Documentation. https://pymongo.readthedocs.io/ 
+14. scikit-learn Documentation. https://scikit-learn.org/stable/ 
+21 | DEPARTMENT OF CS&E, GMIT 
+Airline Passenger Behaviour Analytics 
+2026-27 
+SNAP SHOTS 
+Fig. 2 - Live KPI row: passengers, satisfied, satisfaction rate, delay, revenue and average rating 
+Fig. 3 - Monthly trend, satisfaction by travel class, by age group and by departure delay 
+Fig. 4 - Service ratings of satisfied vs dissatisfied passengers; satisfaction by channel, travel purpose 
+and loyalty 
+Fig. 5 - Lowest-satisfaction routes and K-Means passenger segments (MongoDB aggregation) 
+22 | DEPARTMENT OF CS&E, GMIT 
+Airline Passenger Behaviour Analytics 
+2026-27 
+Fig. 6 - Model comparison on the test set and Random Forest feature importance 
+Fig. 7 - Passengers most likely to be dissatisfied, scored live with rule-based reasons 
+Fig. 8 - Filterable, paginated passenger browser showing data from the MongoDB passengers 
+collection 
+23 | DEPARTMENT OF CS&E, GMIT 
+Airline Passenger Behaviour Analytics 
+2026-27 
+Fig. 9 - Console output of generate_data.py and train_model.py 
+24 | DEPARTMENT OF CS&E, GMIT 
